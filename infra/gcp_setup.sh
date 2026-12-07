@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# One-time setup for the pierhead-ping Google Cloud project. Run from the repo root:
+#     ./infra/gcp_setup.sh
+#
+# Safe to re-run: every step either checks first or overwrites with the same values.
+# Needs: gcloud installed and signed in (gcloud auth login).
+set -euo pipefail  # stop at the first error; treat unset variables as errors
+
+PROJECT=pierhead-ping
+BUDGET_NAME="pierhead-ping-3-dollar-alert"
+BUDGET_USD=3
+QUERY_CAP_GIB=20   # BigQuery hard limit: GiB of data scanned per day, across the whole project
+
+# Point every gcloud command at this project without changing the laptop's active configuration.
+export CLOUDSDK_CORE_PROJECT="$PROJECT"
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+
+BILLING_ACCOUNT=$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)')
+BILLING_ACCOUNT=${BILLING_ACCOUNT#billingAccounts/}   # keep only the ID
+
+echo "== 1. Turn on the Google Cloud services we use"
+# Enabling a service is free; only using it can cost money.
+#   bigquery        - the data warehouse
+#   billingbudgets  - budget alert emails
+#   cloudquotas     - hard usage limits
+gcloud services enable \
+    bigquery.googleapis.com \
+    billingbudgets.googleapis.com \
+    cloudquotas.googleapis.com
+
+echo "== 2. Budget alert: emails at \$1, \$2 and \$3 of monthly spend on this project"
+# A budget only sends email. It never stops spending; the quota in step 3 does that.
+if gcloud billing budgets list --billing-account="$BILLING_ACCOUNT" --billing-project="$PROJECT" \
+        --format='value(displayName)' | grep -qx "$BUDGET_NAME"; then
+    echo "   already exists"
+else
+    gcloud billing budgets create \
+        --billing-account="$BILLING_ACCOUNT" \
+        --billing-project="$PROJECT" \
+        --display-name="$BUDGET_NAME" \
+        --budget-amount="${BUDGET_USD}USD" \
+        --filter-projects="projects/$PROJECT" \
+        --threshold-rule=percent=0.33 \
+        --threshold-rule=percent=0.67 \
+        --threshold-rule=percent=1.0
+fi
+
+echo "== 3. BigQuery hard limit: ${QUERY_CAP_GIB} GiB of queries per day"
+# Past this limit, queries fail instead of costing money. The count resets at midnight
+# Pacific time. ${QUERY_CAP_GIB} GiB/day x 30 days stays under BigQuery's free 1 TB/month.
+# There's no plain gcloud command for this yet, so call the Cloud Quotas API directly.
+#   allowMissing=true creates the setting the first time and updates it after that.
+#   ignoreSafetyChecks: Google blocks quota cuts of more than 10% unless acknowledged.
+#   The default is 200 TiB/day, so cutting to a few GiB is a deliberate ~99.99% decrease.
+QUOTA_URL="https://cloudquotas.googleapis.com/v1/projects/$PROJECT/locations/global/quotaPreferences/bigquery-query-usage-per-day"
+curl --silent --show-error --fail-with-body --request PATCH \
+    --header "Authorization: Bearer $(gcloud auth print-access-token)" \
+    --header "x-goog-user-project: $PROJECT" \
+    --header "Content-Type: application/json" \
+    "$QUOTA_URL?allowMissing=true&ignoreSafetyChecks=QUOTA_DECREASE_PERCENTAGE_TOO_HIGH" \
+    --data "{
+        \"service\": \"bigquery.googleapis.com\",
+        \"quotaId\": \"QueryUsagePerDay\",
+        \"quotaConfig\": {\"preferredValue\": \"$((QUERY_CAP_GIB * 1024))\"}
+    }" > /dev/null || { echo "   quota update failed (rerun the curl without '> /dev/null' to see why)"; exit 1; }
+echo "   set to $((QUERY_CAP_GIB * 1024)) MiB/day"
+
+echo
+echo "Done. Check: Billing > Budgets & alerts, and IAM & Admin > Quotas (search QueryUsagePerDay)."
