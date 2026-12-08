@@ -65,5 +65,24 @@ curl --silent --show-error --fail-with-body --request PATCH \
     }" > /dev/null || { echo "   quota update failed (rerun the curl without '> /dev/null' to see why)"; exit 1; }
 echo "   set to $((QUERY_CAP_GIB * 1024)) MiB/day"
 
+echo "== 4. BigQuery datasets (folders for tables), all in the US location"
+# Location can't be changed after creation. US matches BigQuery's public datasets
+# (e.g. NOAA weather), so they can be joined with ours. Empty datasets cost nothing.
+# Split by who writes to them, so each service account can be given only the access it needs.
+create_dataset() {
+    local name=$1 description=$2
+    if bq --headless show --dataset "$PROJECT:$name" > /dev/null 2>&1; then
+        echo "   $name: already exists"
+    else
+        bq --headless mk --dataset --location=US --description="$description" "$PROJECT:$name" > /dev/null
+        echo "   $name: created"
+    fi
+}
+create_dataset raw      "Source data exactly as received from the APIs. Written by the extractor."
+create_dataset ops      "Pipeline records, e.g. which alerts have been sent. Written by the alert sender."
+create_dataset dbt_dev  "dbt models built during development."
+create_dataset dbt_prod "dbt models built by the scheduled job. Read by alerts and the dashboard."
+
 echo
-echo "Done. Check: Billing > Budgets & alerts, and IAM & Admin > Quotas (search QueryUsagePerDay)."
+echo "Done. Check: Billing > Budgets & alerts, IAM & Admin > Quotas (search QueryUsagePerDay),"
+echo "and BigQuery > Explorer for the datasets."
