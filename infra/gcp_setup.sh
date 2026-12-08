@@ -23,10 +23,13 @@ echo "== 1. Turn on the Google Cloud services we use"
 #   bigquery        - the data warehouse
 #   billingbudgets  - budget alert emails
 #   cloudquotas     - hard usage limits
+#   iam, cloudresourcemanager - service accounts and the permissions they're granted
 gcloud services enable \
     bigquery.googleapis.com \
     billingbudgets.googleapis.com \
-    cloudquotas.googleapis.com
+    cloudquotas.googleapis.com \
+    iam.googleapis.com \
+    cloudresourcemanager.googleapis.com
 
 echo "== 2. Budget alert: emails at \$1, \$2 and \$3 of monthly spend on this project"
 # A budget only sends email. It never stops spending; the quota in step 3 does that.
@@ -82,6 +85,48 @@ create_dataset raw      "Source data exactly as received from the APIs. Written 
 create_dataset ops      "Pipeline records, e.g. which alerts have been sent. Written by the alert sender."
 create_dataset dbt_dev  "dbt models built during development."
 create_dataset dbt_prod "dbt models built by the scheduled job. Read by alerts and the dashboard."
+
+echo "== 5. Service accounts and their permissions"
+# On Cloud Run, a job runs *as* its service account and Google supplies short-lived tokens,
+# so no password or key file is ever stored.
+PIPELINE_SA="pierhead-pipeline@$PROJECT.iam.gserviceaccount.com"
+DASHBOARD_SA="pierhead-dashboard@$PROJECT.iam.gserviceaccount.com"
+
+create_service_account() {
+    local email=$1 display_name=$2 description=$3
+    if gcloud iam service-accounts describe "$email" > /dev/null 2>&1; then
+        echo "   ${email%%@*}: already exists"
+    else
+        gcloud iam service-accounts create "${email%%@*}" \
+            --display-name="$display_name" --description="$description" > /dev/null
+        echo "   ${email%%@*}: created"
+    fi
+}
+create_service_account "$PIPELINE_SA" "Pierhead pipeline" \
+    "Runs the hourly job: extract, dbt build, send alerts."
+create_service_account "$DASHBOARD_SA" "Pierhead dashboard" \
+    "Streamlit dashboard. Read-only on dbt_prod."
+
+# Project level: BigQuery Job User lets an account *run* queries and load jobs.
+# Which tables it can touch is granted separately, per dataset, below.
+for sa in "$PIPELINE_SA" "$DASHBOARD_SA"; do
+    gcloud projects add-iam-policy-binding "$PROJECT" --condition=None \
+        --member="serviceAccount:$sa" --role=roles/bigquery.jobUser > /dev/null
+done
+echo "   both: can run BigQuery jobs"
+
+# Dataset level, using BigQuery's GRANT statement. Granting a role that's already held
+# changes nothing, so this is safe to re-run. GRANT statements read no data and cost nothing.
+grant() {
+    local role=$1 dataset=$2 sa=$3
+    bq --headless query --location=US --use_legacy_sql=false --quiet \
+        "GRANT \`roles/bigquery.$role\` ON SCHEMA \`$PROJECT.$dataset\` TO \"serviceAccount:$sa\"" > /dev/null
+    echo "   ${sa%%@*}: $role on $dataset"
+}
+grant dataEditor raw      "$PIPELINE_SA"
+grant dataEditor ops      "$PIPELINE_SA"
+grant dataEditor dbt_prod "$PIPELINE_SA"
+grant dataViewer dbt_prod "$DASHBOARD_SA"
 
 echo
 echo "Done. Check: Billing > Budgets & alerts, IAM & Admin > Quotas (search QueryUsagePerDay),"
