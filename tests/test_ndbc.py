@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from pierhead.ndbc import newest_observation
+from pierhead.ndbc import keep_recent, newest_observation
 
 # The first rows of a real Muskegon buoy file (NDBC station 45161).
 SAMPLE = """\
@@ -25,3 +25,16 @@ def test_file_with_only_headers_raises():
     headers_only = "\n".join(SAMPLE.splitlines()[:2])
     with pytest.raises(ValueError, match="no data rows"):
         newest_observation(headers_only)
+
+
+def test_keep_recent_keeps_headers_and_rows_since_the_cutoff():
+    kept = keep_recent(SAMPLE, since=datetime(2026, 12, 7, 0, 0, tzinfo=UTC))
+    lines = kept.splitlines()
+    assert lines[0].startswith("#YY") and lines[1].startswith("#yr")  # both header lines
+    assert lines[2].startswith("2026 12 07 00 25")  # newer than the cutoff: kept
+    assert len(lines) == 3  # the 23:25 reading from the day before: dropped
+
+
+def test_keep_recent_result_is_still_a_valid_file():
+    kept = keep_recent(SAMPLE, since=datetime(2026, 12, 7, 0, 0, tzinfo=UTC))
+    assert newest_observation(kept) == datetime(2026, 12, 7, 0, 25, tzinfo=UTC)

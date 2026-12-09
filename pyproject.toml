@@ -9,7 +9,8 @@ description = "Alerts for big waves and great sunsets at the Grand Haven pier"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "httpx>=0.27",  # HTTP client: timeouts, and fake servers in tests
+    "httpx>=0.27",                  # HTTP client: timeouts, and fake servers in tests
+    "google-cloud-bigquery>=3.25",  # load raw pulls into BigQuery
 ]
 
 [project.optional-dependencies]
