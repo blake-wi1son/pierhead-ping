@@ -3,3 +3,11 @@ data/
 
 # Compiled Python files, created automatically whenever a module is imported
 __pycache__/
+
+# Virtual environment: this project's private Python install. Recreate with
+#   python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/
+
+# Caches written by pytest and ruff to speed up the next run
+.pytest_cache/
+.ruff_cache/

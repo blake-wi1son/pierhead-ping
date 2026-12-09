@@ -6,9 +6,11 @@ Run from the repo root:
 
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
+
+from pierhead.ndbc import newest_observation
 
 # The National Weather Service asks every client to identify itself with a User-Agent.
 USER_AGENT = "pierhead-ping/0.1 (https://github.com/blake-wi1son/pierhead-ping)"
@@ -58,20 +60,6 @@ def save(name: str, body: bytes, fetched_at: datetime) -> Path:
     return path
 
 
-def newest_ndbc_observation(text: str) -> datetime:
-    """Return the timestamp of the newest row in an NDBC realtime file, as a UTC datetime.
-
-    Header lines start with "#", the newest row comes first, and the first
-    5 columns are YY MM DD hh mm in UTC.
-    """
-    for line in text.splitlines():
-        if line.startswith("#") or not line.strip():
-            continue
-        year, month, day, hour, minute = (int(v) for v in line.split()[:5])
-        return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
-    raise ValueError("no data rows found")
-
-
 def hours_ago(then: datetime, now: datetime) -> str:
     return f"{(now - then).total_seconds() / 3600:.1f} h ago"
 
@@ -84,12 +72,12 @@ def describe(name: str, body: bytes, fetched_at: datetime) -> str:
     if name == "nws_alerts":
         events = [f["properties"]["event"] for f in json.loads(body)["features"]]
         return f"{len(events)} active: {', '.join(events) or 'none'}"
-    newest = newest_ndbc_observation(body.decode())
+    newest = newest_observation(body.decode())
     return f"newest {newest:%Y-%m-%d %H:%M} UTC ({hours_ago(newest, fetched_at)})"
 
 
 def main() -> None:
-    fetched_at = datetime.now(timezone.utc)
+    fetched_at = datetime.now(UTC)
     failed = []
 
     for name, url in SOURCES.items():

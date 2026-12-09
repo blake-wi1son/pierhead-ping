@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pierhead-ping"
+version = "0.1.0"
+description = "Alerts for big waves and great sunsets at the Grand Haven pier"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+# Tools for development only; never installed in the production container.
+dev = [
+    "pytest>=8.0",  # test runner
+    "ruff>=0.6",    # linter and formatter
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pierhead"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# E/F: errors and undefined names, I: import order, UP: modern syntax, B: likely bugs
+select = ["E", "F", "I", "UP", "B"]

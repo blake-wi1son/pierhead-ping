@@ -1,12 +1,13 @@
 """
-Summarize 5 years of measured wave heights near Grand Haven to decide what counts as a "big wave" day.
+Summarize 5 years of measured wave heights near Grand Haven
+to decide what counts as a "big wave" day.
 Run from the repo root:
     python3 scripts/wave_history.py
 """
 
 import gzip
-from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -59,7 +60,7 @@ def parse_wave_heights(text: str) -> list[tuple[datetime, float]]:
         if wave_m >= 99:
             continue
         year, month, day, hour, minute = (int(v) for v in cols[:5])
-        readings.append((datetime(year, month, day, hour, minute, tzinfo=timezone.utc), wave_m))
+        readings.append((datetime(year, month, day, hour, minute, tzinfo=UTC), wave_m))
     return readings
 
 
@@ -104,25 +105,41 @@ def main() -> None:
         order = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         print("hours of data by month: " + "  ".join(f"{m} {months.get(m, 0)}" for m in order))
 
-        print("wave height (ft): " + "  ".join(
-            f"p{p} {percentile(feet, p):.1f}" for p in (50, 90, 95, 99)) + f"  max {feet[-1]:.1f}")
+        print(
+            "wave height (ft): "
+            + "  ".join(f"p{p} {percentile(feet, p):.1f}" for p in (50, 90, 95, 99))
+            + f"  max {feet[-1]:.1f}"
+        )
 
         print(f"{'threshold':>10} {'hours':>6} {'events':>7} {'per year':>9} {'in daylight':>12}")
         for threshold in THRESHOLDS_FT:
             events = find_events(hours, threshold)
-            daylight = [e for e in events if any(h.astimezone(LOCAL).hour in DAYLIGHT_HOURS for h in e)]
+            daylight = [
+                e for e in events if any(h.astimezone(LOCAL).hour in DAYLIGHT_HOURS for h in e)
+            ]
             n_hours = sum(len(e) for e in events)
-            print(f"{threshold:>8} ft {n_hours:>6} {len(events):>7} {len(events) / len(YEARS):>9.1f} {len(daylight):>12}")
+            print(
+                f"{threshold:>8} ft {n_hours:>6} {len(events):>7} "
+                f"{len(events) / len(YEARS):>9.1f} {len(daylight):>12}"
+            )
 
-        events_by_month = Counter(e[0].astimezone(LOCAL).strftime("%b") for e in find_events(hours, 8))
-        print("8 ft+ events by month: " + "  ".join(f"{m} {events_by_month[m]}" for m in order if events_by_month[m]))
+        events_by_month = Counter(
+            e[0].astimezone(LOCAL).strftime("%b") for e in find_events(hours, 8)
+        )
+        print(
+            "8 ft+ events by month: "
+            + "  ".join(f"{m} {events_by_month[m]}" for m in order if events_by_month[m])
+        )
 
         biggest = sorted(find_events(hours, 8), key=lambda e: -max(hours[h] for h in e))[:5]
         print("5 biggest events (local time):")
         for event in biggest:
             peak = max(event, key=lambda h: hours[h])
-            print(f"  {peak.astimezone(LOCAL):%Y-%m-%d %H:%M}  peak {hours[peak] * METERS_TO_FEET:4.1f} ft  "
-                  f"lasted {len(event)} h")
+            print(
+                f"  {peak.astimezone(LOCAL):%Y-%m-%d %H:%M}  "
+                f"peak {hours[peak] * METERS_TO_FEET:4.1f} ft  "
+                f"lasted {len(event)} h"
+            )
 
 
 if __name__ == "__main__":
